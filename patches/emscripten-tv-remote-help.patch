@@ -30,7 +30,7 @@ diff --git a/backends/platform/sdl/emscripten/emscripten.cpp b/backends/platform
 +"## Adding your own games\n"
 +"\n"
 +"Click **TV settings...** next to **Add Game...**, or press **Play/Pause** twice. It downloads the free games, copies games "
-+"from a PC, a phone or a USB drive, and sets the cursor speed. Add a copied game with **Add Game...**, "
++"from a PC, a phone or a USB drive, sets the cursor speed and remaps the remote buttons. Add a copied game with **Add Game...**, "
 +"then `/data/tv` and the game's folder.\n"
 +"\n"
 +"## About this port\n"

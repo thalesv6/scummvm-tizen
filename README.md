@@ -75,8 +75,10 @@ the first time it opens, under **TV settings → Controls help**, and in ScummVM
 | Back held | ScummVM menu (save, load, pause, quit) |
 | CH+ / CH− | Skip dialogue line / virtual keyboard |
 
-Play/Pause cannot be held: the TV keeps a long press for its own menu. A single tap's right click therefore waits
-0.4 s to tell it apart from a double tap.
+Every button but the arrows can be remapped under **TV settings → Remote buttons**, with an action for a tap, a hold
+and two taps: clicks, TV settings, the ScummVM menu, skip, the virtual keyboard, or Esc, Space, Enter, Tab and F1–F10.
+A button with a two-tap action runs its tap action 0.4 s late, to tell the two apart. The TV keeps a long press of
+Play/Pause for its own menu, so a hold action on it never runs.
 
 The cursor's glide speed is set under **TV settings → Cursor speed**.
 
@@ -99,7 +101,7 @@ Blue (virtual keyboard). On the small remote they appear through the **123** but
 The mouse works directly. Typing a letter on the keyboard sends arrows and Enter to the game as normal keys;
 pressing Back or a color key on the remote returns to remote mode.
 
-Timing and speed settings are at the top of `tizen/tv.js` (`CURSOR_*`, `BACK_HOLD_MS`, `PLAY_PAUSE_DOUBLE_TAP_MS`).
+Timing and speed settings are at the top of `tizen/tv.js` (`CURSOR_*`, `HOLD_MS`, `DOUBLE_TAP_MS`), with the default map in `DEFAULT_BINDINGS`.
 
 ## Build
 

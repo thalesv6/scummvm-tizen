@@ -40,8 +40,9 @@ if (location.protocol === 'file:') {
 }
 
 // Remote control → mouse and ScummVM keys, built for the small Smart Remote (arrows, OK, Back, Play/Pause, CH+/−).
-// Arrows move ScummVM's cursor; OK is the left button (held: drag); Play/Pause is a right click (two taps: TV
-// settings); Back is AC_BACK (held: ScummVM menu). A USB keyboard switches arrows and OK back to plain keys.
+// Arrows always move ScummVM's cursor. Every other remote button runs the actions picked for it under
+// TV settings → Remote buttons, one for a tap, one for a hold and one for two taps; DEFAULT_BINDINGS is the
+// map before any change. A USB keyboard switches arrows and OK back to plain keys.
 (function () {
 	// Cursor tuning, in screen pixels; adjust on the real TV.
 	// A tap moves one step; holding waits HOLD_DELAY, then glides and accelerates like key repeat.
@@ -54,27 +55,65 @@ if (location.protocol === 'file:') {
 	var CURSOR_SPEED_FACTORS = { Slow: 0.5, Normal: 1, Fast: 1.6 };
 	var CURSOR_SPEED_STORAGE_KEY = 'scummvm-cursor-speed';
 
-	// How long Back must be held to count as a hold instead of a tap.
-	var BACK_HOLD_MS = 800;
-	// Play/Pause cannot be held: the TV keeps a long press for its own "About this TV" menu.
-	// A second tap within this time opens TV settings, so a single tap's right click waits this long.
-	var PLAY_PAUSE_DOUBLE_TAP_MS = 400;
+	// How long a button must be held to count as a hold instead of a tap.
+	var HOLD_MS = 800;
+	// A second tap within this time counts as two taps, so a button with a two-tap action runs its tap action this late.
+	var DOUBLE_TAP_MS = 400;
 	var MODIFIER_RELEASE_DELAY_MS = 100;
+	var BINDINGS_STORAGE_KEY = 'scummvm-remote-bindings';
 
 	var KEY_OK = 13;
-	var KEY_BACK = 10009;
-	var KEY_GREEN = 404;
-	var KEY_PLAY_PAUSE = 10252;
 	var ARROW_DIRECTIONS = { 37: [-1, 0], 38: [0, -1], 39: [1, 0], 40: [0, 1] };
+	// The TV keeps a long press of Play/Pause for its own "About this TV" menu, so its hold never reaches the app.
+	var REMOTE_BUTTONS = [
+		{ code: KEY_OK, name: 'OK' },
+		{ code: 10252, name: 'Play/Pause' },
+		{ code: 10009, name: 'Back' },
+		{ code: 427, name: 'CH+' },
+		{ code: 428, name: 'CH−' },
+		{ code: 403, name: 'Red' },
+		{ code: 404, name: 'Green' },
+		{ code: 405, name: 'Yellow' },
+		{ code: 406, name: 'Blue' }
+	];
+	var GESTURES = ['tap', 'hold', 'twice'];
+
 	var SCUMMVM_MENU = { key: 'F5', code: 'F5', ctrl: true };
+	var VIRTUAL_KEYBOARD = { key: 'F7', code: 'F7', ctrl: true };
 	// SDL turns the BrowserBack code into AC_BACK, which the keymap patch binds to skip / close.
 	var AC_BACK = { key: 'BrowserBack', code: 'BrowserBack' };
-	var FORWARDED_KEYS = {
-		403: SCUMMVM_MENU,                                // Red: ScummVM global menu (save/load/quit)
-		// Yellow (405) opens TV settings in games.js.
-		406: { key: 'F7', code: 'F7', ctrl: true },       // Blue: virtual keyboard
-		427: { key: '.', code: 'Period' },                // CH+: skip dialogue line
-		428: { key: 'F7', code: 'F7', ctrl: true }        // CH-: virtual keyboard
+	// An action either runs once (run) or holds a mouse button down while the remote button is down (button).
+	// A button action drags when held, so it is only offered for a tap, and it makes the remote button ignore
+	// its hold and two-tap actions.
+	var ACTIONS = {
+		none: { label: 'Nothing', run: function () {} },
+		leftButton: { label: 'Left click (hold to drag)', button: 0 },
+		rightButton: { label: 'Right click (hold to drag)', button: 2 },
+		leftClick: { label: 'Left click', run: function () { clickButton(0); } },
+		rightClick: { label: 'Right click', run: function () { clickButton(2); } },
+		tvSettings: { label: 'TV settings', run: function () { window.openTvSettings(); } },
+		scummvmMenu: { label: 'ScummVM menu', run: function () { tapForwardedKey(SCUMMVM_MENU); } },
+		skipScene: { label: 'Skip scene / close menu', run: function () { tapForwardedKey(AC_BACK); } },
+		skipLine: { label: 'Skip dialogue line', run: function () { tapForwardedKey({ key: '.', code: 'Period' }); } },
+		virtualKeyboard: { label: 'Virtual keyboard', run: function () { tapForwardedKey(VIRTUAL_KEYBOARD); } },
+		escape: { label: 'Esc key', run: function () { tapForwardedKey({ key: 'Escape', code: 'Escape' }); } },
+		space: { label: 'Space key', run: function () { tapForwardedKey({ key: ' ', code: 'Space' }); } },
+		enter: { label: 'Enter key', run: function () { tapForwardedKey({ key: 'Enter', code: 'Enter' }); } },
+		tab: { label: 'Tab key', run: function () { tapForwardedKey({ key: 'Tab', code: 'Tab' }); } }
+	};
+	for (var functionKey = 1; functionKey <= 10; functionKey++) {
+		ACTIONS['f' + functionKey] = { label: 'F' + functionKey + ' key', run: tapForwardedKey.bind(null, { key: 'F' + functionKey, code: 'F' + functionKey }) };
+	}
+	var DEFAULT_BINDINGS = {
+		13: { tap: 'leftButton' },
+		10252: { tap: 'rightClick', twice: 'tvSettings' },
+		10009: { tap: 'skipScene', hold: 'scummvmMenu' },
+		427: { tap: 'skipLine' },
+		428: { tap: 'virtualKeyboard' },
+		403: { tap: 'scummvmMenu' },
+		404: { tap: 'rightButton' },
+		405: { tap: 'tvSettings' },
+		406: { tap: 'virtualKeyboard' }
 	};
 	var KEYBOARD_LETTER_FIRST = 65;
 	var KEYBOARD_LETTER_LAST = 90;
@@ -89,8 +128,9 @@ if (location.protocol === 'file:') {
 	var keyboardMode = false;
 	var holdTimers = {};
 	var heldLong = {};
-	var playPauseTapTimer = null;
+	var doubleTapTimers = {};
 	var cursorSpeed = savedCursorSpeed();
+	var bindings = savedBindings();
 
 	function savedCursorSpeed() {
 		try {
@@ -113,6 +153,61 @@ if (location.protocol === 'file:') {
 		return cursorSpeed;
 	};
 	window.currentCursorSpeed = function () { return cursorSpeed; };
+
+	// The saved map; a button with no saved entry keeps its default, and an unknown action counts as none.
+	function savedBindings() {
+		var saved = {};
+		try {
+			saved = JSON.parse(localStorage.getItem(BINDINGS_STORAGE_KEY)) || {};
+		} catch (e) {
+			console.error('could not read the remote bindings', e);
+		}
+		var result = {};
+		REMOTE_BUTTONS.forEach(function (remoteButton) {
+			var source = saved[remoteButton.code] || DEFAULT_BINDINGS[remoteButton.code];
+			result[remoteButton.code] = {};
+			GESTURES.forEach(function (gesture) {
+				if (ACTIONS[source[gesture]]) result[remoteButton.code][gesture] = source[gesture];
+			});
+		});
+		return result;
+	}
+
+	function saveBindings() {
+		try {
+			localStorage.setItem(BINDINGS_STORAGE_KEY, JSON.stringify(bindings));
+		} catch (e) {
+			console.error('could not save the remote bindings', e);
+		}
+	}
+
+	// Read and changed by TV settings → Remote buttons in games.js.
+	window.remoteBindings = {
+		BUTTONS: REMOTE_BUTTONS,
+		GESTURES: GESTURES,
+		actionLabel: function (actionId) { return ACTIONS[actionId].label; },
+		// Button actions drag while held, so only a tap can have one.
+		actionsFor: function (gesture) {
+			return Object.keys(ACTIONS).filter(function (actionId) {
+				return gesture === 'tap' || ACTIONS[actionId].button === undefined;
+			});
+		},
+		actionOf: function (code, gesture) { return bindings[code][gesture] || 'none'; },
+		holdsMouseButton: function (code) { return ACTIONS[this.actionOf(code, 'tap')].button !== undefined; },
+		// Nothing is stored as no entry: the gesture code only waits for a hold or two taps that have an action.
+		bind: function (code, gesture, actionId) {
+			if (actionId === 'none') delete bindings[code][gesture]; else bindings[code][gesture] = actionId;
+			saveBindings();
+		},
+		resetToDefaults: function () {
+			try {
+				localStorage.removeItem(BINDINGS_STORAGE_KEY);
+			} catch (e) {
+				console.error('could not reset the remote bindings', e);
+			}
+			bindings = savedBindings();
+		}
+	};
 
 	function canvas() {
 		return document.getElementById('canvas');
@@ -177,39 +272,66 @@ if (location.protocol === 'file:') {
 		sendMouse('mouseup', button);
 	}
 
-	// Calls onHold if the key is still down after ms; the keyup handler then knows it was not a tap.
-	function startHold(code, ms, onHold) {
-		heldLong[code] = false;
-		holdTimers[code] = setTimeout(function () {
-			holdTimers[code] = null;
-			heldLong[code] = true;
-			onHold();
-		}, ms);
+	function clickButton(button) {
+		pressButton(button);
+		releaseButton(button);
 	}
 
-	// Returns true when the key was released before its hold fired.
-	function endHoldWasTap(code) {
-		clearTimeout(holdTimers[code]);
-		holdTimers[code] = null;
-		return !heldLong[code];
+	function runAction(code, gesture) {
+		ACTIONS[bindings[code][gesture] || 'none'].run();
 	}
 
-	function onPlayPauseTap() {
-		if (playPauseTapTimer) {
-			clearTimeout(playPauseTapTimer);
-			playPauseTapTimer = null;
-			window.openTvSettings();
+	function tapActionOf(code) {
+		return ACTIONS[bindings[code].tap || 'none'];
+	}
+
+	// A button with only a tap action runs it at once; one with a hold or two-tap action waits to see which it was.
+	function onRemoteButtonDown(code) {
+		var binding = bindings[code];
+		var tapAction = tapActionOf(code);
+		if (tapAction.button !== undefined) {
+			pressButton(tapAction.button);
+		} else if (!binding.hold && !binding.twice) {
+			tapAction.run();
+		} else if (binding.hold) {
+			heldLong[code] = false;
+			holdTimers[code] = setTimeout(function () {
+				heldLong[code] = true;
+				runAction(code, 'hold');
+			}, HOLD_MS);
+		}
+	}
+
+	function onRemoteButtonUp(code) {
+		var binding = bindings[code];
+		var tapAction = tapActionOf(code);
+		if (tapAction.button !== undefined) {
+			releaseButton(tapAction.button);
 			return;
 		}
-		playPauseTapTimer = setTimeout(function () {
-			playPauseTapTimer = null;
-			pressButton(2);
-			releaseButton(2);
-		}, PLAY_PAUSE_DOUBLE_TAP_MS);
+		if (!binding.hold && !binding.twice) return;
+		clearTimeout(holdTimers[code]);
+		if (heldLong[code]) {
+			heldLong[code] = false;
+			return;
+		}
+		if (!binding.twice) {
+			tapAction.run();
+		} else if (doubleTapTimers[code]) {
+			clearTimeout(doubleTapTimers[code]);
+			doubleTapTimers[code] = null;
+			runAction(code, 'twice');
+		} else {
+			doubleTapTimers[code] = setTimeout(function () {
+				doubleTapTimers[code] = null;
+				tapAction.run();
+			}, DOUBLE_TAP_MS);
+		}
 	}
 
+	// OK is also the Enter key of a USB keyboard, so it does not switch back to remote mode.
 	function isRemoteOnlyKey(code) {
-		return code === KEY_BACK || code === KEY_GREEN || code === KEY_PLAY_PAUSE || FORWARDED_KEYS[code] !== undefined;
+		return bindings[code] !== undefined && code !== KEY_OK;
 	}
 
 	function isKeyboardLetter(code) {
@@ -236,17 +358,9 @@ if (location.protocol === 'file:') {
 					requestAnimationFrame(moveCursor);
 				}
 			}
-		} else if (code === KEY_OK) {
-			if (!event.repeat) pressButton(0);
-		// Holds start on the first keydown only: auto-repeat keydowns after the hold fired would start another one.
-		} else if (code === KEY_BACK) {
-			if (!event.repeat) startHold(code, BACK_HOLD_MS, function () { tapForwardedKey(SCUMMVM_MENU); });
-		} else if (code === KEY_PLAY_PAUSE) {
-			if (!event.repeat) onPlayPauseTap();
-		} else if (code === KEY_GREEN) {
-			if (!event.repeat) pressButton(2);
-		} else if (FORWARDED_KEYS[code]) {
-			if (!event.repeat) tapForwardedKey(FORWARDED_KEYS[code]);
+		} else if (bindings[code]) {
+			// The first keydown only: auto-repeat keydowns would start another hold.
+			if (!event.repeat) onRemoteButtonDown(code);
 		} else {
 			return;
 		}
@@ -261,13 +375,9 @@ if (location.protocol === 'file:') {
 
 		if (ARROW_DIRECTIONS[code]) {
 			delete heldArrows[code];
-		} else if (code === KEY_OK) {
-			releaseButton(0);
-		} else if (code === KEY_BACK) {
-			if (endHoldWasTap(code)) tapForwardedKey(AC_BACK);
-		} else if (code === KEY_GREEN) {
-			releaseButton(2);
-		} else if (code !== KEY_PLAY_PAUSE && !FORWARDED_KEYS[code]) {
+		} else if (bindings[code]) {
+			onRemoteButtonUp(code);
+		} else {
 			return;
 		}
 		event.preventDefault();

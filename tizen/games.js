@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* TV settings menu: copies games from the PC (tools/pc-server.py) or a USB drive into the TV's IndexedDB
-   and serves them to ScummVM as /data/tv/<game>/... The Yellow key opens it. Loaded after tv.js. */
+   and serves them to ScummVM as /data/tv/<game>/..., and edits tv.js's remote button map.
+   tv.js opens it from a remote button, the launcher from its "TV settings..." button. Loaded after tv.js. */
 (function () {
 	var KEY_YELLOW = 405;
 	var KEY_OK = 13;
@@ -371,6 +372,7 @@
 		if (!overlay) buildOverlay();
 		screen = next;
 		focusIndex = 0;
+		overlay.scrollTop = 0;
 		overlay.style.display = 'block';
 		render();
 	}
@@ -388,6 +390,13 @@
 		Array.prototype.forEach.call(overlay.querySelectorAll('[data-item]'), function (element) {
 			element.onclick = function () { screen.items[Number(element.getAttribute('data-item'))].run(); };
 		});
+		var focusedElement = overlay.querySelector('[data-item="' + focusIndex + '"]');
+		if (focusedElement) focusedElement.scrollIntoView({ block: 'nearest' });
+	}
+
+	function focusItem(index) {
+		focusIndex = index;
+		render();
 	}
 
 	function moveFocus(delta) {
@@ -428,6 +437,7 @@
 				{ label: 'PC address: ' + (address || 'not set'), run: function () { pcAddressMenu(mainMenu); } },
 				{ label: 'Controls help', run: function () { helpScreen(mainMenu); } },
 				{ label: 'Cursor speed: ' + window.currentCursorSpeed(), run: changeCursorSpeed },
+				{ label: 'Remote buttons', run: function () { remoteButtonsMenu(0); } },
 				{ label: 'TV info', run: tvInfoMenu },
 				{ label: 'Close', run: closeMenu }
 			],
@@ -448,7 +458,8 @@
 				'Play/Pause twice: TV settings, to add your own games\n' +
 				'(also the "TV settings..." button next to "Add Game...")\n\n' +
 				'To play: point at a game and click Start.\n' +
-				'This help stays under TV settings → Controls help.',
+				'This help stays under TV settings → Controls help.\n' +
+				'The buttons can be changed under TV settings → Remote buttons.',
 			items: [{ label: 'Got it', run: onBack }],
 			onBack: onBack
 		});
@@ -481,6 +492,85 @@
 		mainMenu();
 		focusIndex = focusedItem;
 		render();
+	}
+
+	// ---- Remote buttons: a screen per remote button, then a list of actions for one of its gestures ----
+
+	var GESTURE_LABELS = { tap: 'Tap', hold: 'Hold', twice: 'Two taps' };
+
+	// "Right click · two taps: TV settings": the tap action, then the other gestures that do something.
+	function bindingSummary(code) {
+		var remote = window.remoteBindings;
+		var parts = [remote.actionLabel(remote.actionOf(code, 'tap'))];
+		remote.GESTURES.forEach(function (gesture) {
+			var actionId = remote.actionOf(code, gesture);
+			if (gesture !== 'tap' && actionId !== 'none' && !remote.holdsMouseButton(code)) {
+				parts.push(GESTURE_LABELS[gesture].toLowerCase() + ': ' + remote.actionLabel(actionId));
+			}
+		});
+		return parts.join(' · ');
+	}
+
+	function remoteButtonsMenu(focusedButton) {
+		var remote = window.remoteBindings;
+		show({
+			title: 'Remote buttons',
+			message: 'Arrows always move the cursor. The TV keeps a long press of Play/Pause for its own menu, ' +
+				'so its hold does nothing.',
+			items: remote.BUTTONS.map(function (remoteButton, i) {
+				return {
+					label: remoteButton.name + ': ' + bindingSummary(remoteButton.code),
+					run: function () { remoteButtonMenu(i, 0); }
+				};
+			}).concat([
+				{ label: 'Reset to defaults', run: function () { remote.resetToDefaults(); remoteButtonsMenu(0); } },
+				{ label: 'Back', run: mainMenu }
+			]),
+			onBack: mainMenu
+		});
+		focusItem(focusedButton);
+	}
+
+	function remoteButtonMenu(buttonIndex, focusedGesture) {
+		var remote = window.remoteBindings;
+		var remoteButton = remote.BUTTONS[buttonIndex];
+		var dragging = remote.holdsMouseButton(remoteButton.code);
+		var gestures = dragging ? ['tap'] : remote.GESTURES;
+		var back = function () { remoteButtonsMenu(buttonIndex); };
+		show({
+			title: remoteButton.name,
+			message: dragging ? 'Holding this button drags, so it has no hold or two-tap action.' : '',
+			items: gestures.map(function (gesture, i) {
+				return {
+					label: GESTURE_LABELS[gesture] + ': ' + remote.actionLabel(remote.actionOf(remoteButton.code, gesture)),
+					run: function () { actionPicker(buttonIndex, i); }
+				};
+			}).concat([{ label: 'Back', run: back }]),
+			onBack: back
+		});
+		focusItem(focusedGesture);
+	}
+
+	function actionPicker(buttonIndex, gestureIndex) {
+		var remote = window.remoteBindings;
+		var remoteButton = remote.BUTTONS[buttonIndex];
+		var gesture = remote.GESTURES[gestureIndex];
+		var actionIds = remote.actionsFor(gesture);
+		var back = function () { remoteButtonMenu(buttonIndex, gestureIndex); };
+		show({
+			title: remoteButton.name + ' · ' + GESTURE_LABELS[gesture],
+			items: actionIds.map(function (actionId) {
+				return {
+					label: remote.actionLabel(actionId),
+					run: function () {
+						remote.bind(remoteButton.code, gesture, actionId);
+						back();
+					}
+				};
+			}),
+			onBack: back
+		});
+		focusItem(actionIds.indexOf(remote.actionOf(remoteButton.code, gesture)));
 	}
 
 	function messageScreen(title, message, onBack) {
@@ -810,10 +900,8 @@
 
 	window.addEventListener('keydown', function (event) {
 		if (!event.isTrusted) return;
-		if (!isOpen()) {
-			if (event.keyCode !== KEY_YELLOW) return;
-			mainMenu();
-		} else if (!event.repeat || event.keyCode === KEY_UP || event.keyCode === KEY_DOWN) {
+		if (!isOpen()) return;
+		if (!event.repeat || event.keyCode === KEY_UP || event.keyCode === KEY_DOWN) {
 			handleMenuKey(event.keyCode);
 		}
 		consumedKeys[event.keyCode] = true;
