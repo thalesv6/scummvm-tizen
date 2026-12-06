@@ -13,6 +13,10 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      # Apps2Samsung offers an update only when the version inside the package goes up.
+      - name: Put the tag's version in config.xml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: sed -i "/<widget /s/ version=\"[^\"]*\"/ version=\"${GITHUB_REF_NAME#v}\"/" tizen/config.xml
       - run: docker build -t scummvm-tizen .
       - name: Let the container user write to the volume and the checkout
         run: |
